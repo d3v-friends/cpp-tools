@@ -41,6 +41,11 @@ namespace ctls {
         rfc3339(rfc3339&&) = default;
         rfc3339& operator=(rfc3339&&) = default;
 
+        static rfc3339 max() {
+            static rfc3339 v{"9999-12-31T23:59:59.999Z"};
+            return v;
+        }
+
         static std::string now_string() {
             return rfc3339{}._string;
         }
