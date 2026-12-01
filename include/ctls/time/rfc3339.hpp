@@ -6,6 +6,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+
 #include "ctls/error/result.hpp"
 
 namespace ctls {
@@ -39,6 +40,10 @@ namespace ctls {
         rfc3339& operator=(const rfc3339&) = default;
         rfc3339(rfc3339&&) = default;
         rfc3339& operator=(rfc3339&&) = default;
+
+        static std::string now_string() {
+            return rfc3339{}._string;
+        }
 
         static result<> bind(const std::string& str, rfc3339& value) {
             const auto p = from_string(str);
