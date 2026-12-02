@@ -6,6 +6,7 @@
 #include "ctls/concurrency/channel.hpp"
 #include "ctls/concurrency/tps_channel.hpp"
 #include "ctls/concurrency/types.hpp"
+#include "ctls/container/concurrency_map.hpp"
 #include "ctls/container/concurrency_vector.hpp"
 #include "ctls/crypto/object_id.hpp"
 #include "ctls/crypto/uuid.hpp"
