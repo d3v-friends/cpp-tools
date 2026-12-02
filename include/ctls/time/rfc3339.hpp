@@ -115,6 +115,13 @@ namespace ctls {
             return res;
         }
 
+        static std::optional<rfc3339> from_string(const std::optional<std::string>& str) {
+            if (!str) {
+                return std::nullopt;
+            }
+            return from_string(*str);
+        }
+
         [[nodiscard]] std::optional<std::string> string() const {
             if (!_is_valid) {
                 return std::nullopt;

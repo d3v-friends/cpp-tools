@@ -2,7 +2,7 @@
   "name": "cpp-tools",
   "$package-name": "ctls",
   "$cpp-version": "20",
-  "version-string": "0.0.58",
+  "version-string": "0.0.59",
   "dependencies": [
   ],
   "features": {
