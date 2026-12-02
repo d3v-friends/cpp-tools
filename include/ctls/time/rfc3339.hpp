@@ -52,7 +52,10 @@ namespace ctls {
 
         static result<> bind(const std::string& str, rfc3339& value) {
             const auto p = from_string(str);
-            value = p;
+            if (!p) {
+                return failed("invalid string: str={}", str);
+            }
+            value = *p;
             return ok;
         }
 
