@@ -107,8 +107,12 @@ namespace ctls {
             return std::format("{:%FT%T}", local); // 초 단위라 소수부 안 붙음
         }
 
-        static rfc3339 from_string(const std::string& str) {
-            return rfc3339{str};
+        static std::optional<rfc3339> from_string(const std::string& str) {
+            auto res = rfc3339{str};
+            if (!res._is_valid) {
+                return std::nullopt;
+            }
+            return res;
         }
 
         [[nodiscard]] std::optional<std::string> string() const {
