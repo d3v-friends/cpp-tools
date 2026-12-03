@@ -76,6 +76,12 @@ namespace ctls {
             return it->second; // 락이 걸린 상태에서 복사해서 반환
         }
 
+        // 비우기
+        void clear() {
+            std::scoped_lock lock{_mutex};
+            _map.clear();
+        }
+
     private:
         mutable std::mutex _mutex;
         std::map<K, V> _map;
