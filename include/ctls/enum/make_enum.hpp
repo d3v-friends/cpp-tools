@@ -28,7 +28,12 @@
     case static_cast<E>(I):                                                              \
         return s;                                                                        \
         __VA_OPT__(ICTLS_ENUM_AGAIN ICTLS_PARENS(E, I + 1, __VA_ARGS__))
+#define ICTLS_ENUM_CASE(E, I, s, ...)                                                    \
+    case static_cast<E>(I):                                                              \
+        return s;                                                                        \
+        __VA_OPT__(ICTLS_ENUM_AGAIN ICTLS_PARENS(E, I + 1, __VA_ARGS__))
 #define ICTLS_ENUM_AGAIN() ICTLS_ENUM_CASE
+#define ICTLS_TO_STRING_NAME(...) to_string##__VA_OPT__(_##__VA_ARGS__)
 
 
 // ==================== IMAKE_TO_STRING ====================
@@ -42,7 +47,8 @@
 // - _unknown 과 범위 밖 값은 "<unknown>"
 // - enum 과 같은 namespace 에서 써야 ADL 로 to_string_xx(e) 를 찾음
 #define IMAKE_ENUM_TO_STRING(E, LANG, ...)                                               \
-    [[nodiscard]] constexpr std::string_view to_string_##LANG(const E value) noexcept {  \
+    [[nodiscard]] constexpr std::string_view ICTLS_TO_STRING_NAME(LANG)(                 \
+        const E value) noexcept {                                                        \
         static_assert(                                                                   \
             std::initializer_list<std::string_view>{__VA_ARGS__}.size() ==               \
                 ::ctls::enum_unknown_v<E>,                                               \
@@ -56,7 +62,6 @@
         return "unknown";                                                                \
     }
 
-
 // ==================== IMAKE_ENUM_FROM_KEY ====================
 // IMAKE_ENUM_FROM_KEY(타입)
 // - 같은 namespace 에 IMAKE_TO_STRING(타입, key, ...) 이 먼저 있어야 함
@@ -69,7 +74,7 @@
         std::type_identity<E>, const std::string_view key) noexcept {                    \
         for (std::size_t i = 0; i < ::ctls::enum_unknown_v<E>; ++i) {                    \
             const auto value = static_cast<E>(i);                                        \
-            if (to_string_key(value) == key) {                                           \
+            if (to_string(value) == key) {                                               \
                 return value;                                                            \
             }                                                                            \
         }                                                                                \
@@ -80,5 +85,5 @@
 // - 다른 언어는 IMAKE_ENUM_TO_STRING(타입, en, ...) 처럼 따로 추가
 
 #define IMAKE_ENUM(E, ...)                                                               \
-    IMAKE_ENUM_TO_STRING(E, key, __VA_ARGS__)                                            \
+    IMAKE_ENUM_TO_STRING(E, , __VA_ARGS__)                                               \
     IMAKE_ENUM_FROM_KEY(E)
