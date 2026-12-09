@@ -8,7 +8,7 @@
 #include <vector>
 
 #include "types.hpp"
-#include "ctls/debug/logger.hpp"
+
 namespace ctls {
 
     // go 의 chan 과 비슷하게 동작하는 스레드 안전 큐
