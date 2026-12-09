@@ -17,8 +17,16 @@ namespace ctls {
     public:
         using bytes_t = std::array<std::uint8_t, 12>;
 
-        object_id() = default;
-        explicit object_id(const bytes_t& b) : _bytes{b} {}
+        constexpr object_id() = default;
+        constexpr explicit object_id(const bytes_t& b) : _bytes{b} {}
+
+        [[nodiscard]] static constexpr object_id nil() noexcept {
+            return object_id{};
+        }
+
+        [[nodiscard]] constexpr bool is_nil() const noexcept {
+            return *this == nil();
+        }
 
         static object_id generate() {
             // (시각 << 24) | 카운터 → 항상 이전 값보다 커지게 CAS로 갱신
