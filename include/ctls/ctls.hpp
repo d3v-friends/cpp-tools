@@ -5,6 +5,7 @@
 #include "ctls/cast/enum.hpp"
 #include "ctls/concurrency/call_once.hpp"
 #include "ctls/concurrency/channel.hpp"
+#include "ctls/concurrency/fn_once.hpp"
 #include "ctls/concurrency/tps_channel.hpp"
 #include "ctls/concurrency/types.hpp"
 #include "ctls/container/concurrency_map.hpp"
