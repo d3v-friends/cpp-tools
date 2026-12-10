@@ -53,7 +53,7 @@ namespace ctls {
             std::unique_lock lock(_mutex);
             _param = std::move(param);
             lock.unlock();
-            query();
+            refresh();
         }
 
         std::chrono::steady_clock::time_point get_last_queried_at() const {
@@ -67,8 +67,7 @@ namespace ctls {
             return _value;
         }
 
-    private:
-        void query() {
+        void refresh() {
             std::scoped_lock fn_lock(_fn_mutex);
 
             std::unique_lock lock(_mutex);
@@ -82,9 +81,12 @@ namespace ctls {
             _last_queried_at = std::chrono::steady_clock::now();
         }
 
+    private:
+
+
         void update(const std::stop_token& token) {
             while (wait_thread(token, _wait)) {
-                query();
+                refresh();
             }
         }
     };
