@@ -1,10 +1,9 @@
 // [2026-12-10] ctls::fn_once 테스트
-// - call(void fn)            : 한 번만 실행
-// - call(result<> fn)        : ctls::call_once 와 같음. 실행한 호출만 fn 의 결과, 이미 실행됐으면 ok
-// - call_with_result(fn)     : ctls::call_once_with_result 와 같음
-//                              실행한 호출만 fn 의 result<T>, 이미 실행됐으면 failed("call_once_with_result: already called")
-// - is_run()                 : fn 이 끝까지 실행됐으면 true (failed 를 돌려줘도 true, 예외면 false)
-// - 세 함수는 같은 once_flag 를 씀 -> 어느 쪽이든 한 번 실행되면 나머지는 실행 안 함
+// - call_once(fn) : fn 이 result<> / ok / failed 를 돌려주면 result<>, result<T> 를 돌려주면 result<T>
+//                   실행한 호출만 fn 의 결과, 이미 실행됐으면 failed("already called")
+// - fn 이 failed 를 돌려줘도 실행 완료 -> 다시 실행하지 않음, is_called() 는 true
+// - fn 이 예외를 던지면 실행 안 한 것으로 남음 -> is_called() 는 false, 다음 호출이 다시 실행
+// - void / int / 인자가 필요한 함수는 컴파일 단계에서 막힘
 #include <gtest/gtest.h>
 
 #include <ctls/concurrency/fn_once.hpp>
@@ -22,19 +21,14 @@
 
 namespace {
     template <class F>
-    concept can_call = requires(ctls::fn_once& o, F&& fn) { o.call(std::forward<F>(fn)); };
+    concept can_call_once =
+        requires(ctls::fn_once& o, F&& fn) { o.call_once(std::forward<F>(fn)); };
 
+    // call_once 의 반환 타입
     template <class F>
-    concept can_call_with_result =
-        requires(ctls::fn_once& o, F&& fn) { o.call_with_result(std::forward<F>(fn)); };
+    using call_once_t = decltype(std::declval<ctls::fn_once&>().call_once(std::declval<F>()));
 
-    // call 의 반환 타입 (오버로드가 어느 쪽으로 갔는지)
-    template <class F>
-    using call_t = decltype(std::declval<ctls::fn_once&>().call(std::declval<F>()));
-
-    constexpr std::string_view already_called = "call_once_with_result: already called";
-
-    void void_fn() {}
+    constexpr std::string_view already_called = "already called";
 
     ctls::result<> ok_fn() {
         return ctls::ok;
@@ -54,80 +48,42 @@ static_assert(!std::is_copy_assignable_v<ctls::fn_once>);
 static_assert(!std::is_move_constructible_v<ctls::fn_once>);
 static_assert(!std::is_move_assignable_v<ctls::fn_once>);
 
-// is_run 은 const 에서 호출 가능
-static_assert(std::is_same_v<decltype(std::declval<const ctls::fn_once&>().is_run()), bool>);
+// is_called 는 const 에서 호출 가능, noexcept
+static_assert(std::is_same_v<decltype(std::declval<const ctls::fn_once&>().is_called()), bool>);
+static_assert(noexcept(std::declval<const ctls::fn_once&>().is_called()));
 
-// call : 반환 타입으로 오버로드가 갈림
-static_assert(std::is_same_v<call_t<decltype(void_fn)&>, void>);
-static_assert(std::is_same_v<call_t<decltype([] {})>, void>);
-static_assert(std::is_same_v<call_t<decltype(ok_fn)&>, ctls::result<>>);
-static_assert(std::is_same_v<call_t<decltype([] { return ctls::ok; })>, ctls::result<>>);
+// call_once 반환 타입 : result<> 계열은 result<>, result<T> 는 그대로
+static_assert(std::is_same_v<call_once_t<decltype(ok_fn)&>, ctls::result<>>);
+static_assert(std::is_same_v<call_once_t<decltype([] { return ctls::ok; })>, ctls::result<>>);
 static_assert(std::is_same_v<
-              call_t<decltype([] { return ctls::failed(std::string{"x"}); })>, ctls::result<>>);
-
-// call 에서 막히는 것
-static_assert(!can_call<decltype([] { return 1; })>);                              // int
-static_assert(!can_call<decltype([]() -> ctls::result<int> { return 1; })>);       // result<T> 는 call_with_result
-static_assert(!can_call<decltype([](int) {})>);                                    // 인자 필요
-
-// call_with_result : result<T> 를 돌려주는 함수만
-static_assert(can_call_with_result<decltype(int_fn)&>);
+              call_once_t<decltype([] { return ctls::failed(std::string{"x"}); })>,
+              ctls::result<>>);
+static_assert(std::is_same_v<call_once_t<decltype(int_fn)&>, ctls::result<int>>);
 static_assert(std::is_same_v<
-              decltype(std::declval<ctls::fn_once&>().call_with_result(int_fn)),
-              ctls::result<int>>);
-static_assert(!can_call_with_result<decltype([] {})>);                             // void
-static_assert(!can_call_with_result<decltype([] { return ctls::ok; })>);           // result<> 는 call
-static_assert(!can_call_with_result<decltype([] { return ctls::failed(std::string{"x"}); })>); // T 모름
-static_assert(!can_call_with_result<decltype([] { return 1; })>);                  // result 아님
+              call_once_t<decltype([]() -> ctls::result<std::string> { return std::string{}; })>,
+              ctls::result<std::string>>);
+static_assert(std::is_same_v<
+              call_once_t<decltype([]() -> ctls::result<std::unique_ptr<int>> {
+                  return std::make_unique<int>(1);
+              })>,
+              ctls::result<std::unique_ptr<int>>>);
+
+// 막히는 것
+static_assert(!can_call_once<decltype([] {})>);                               // void
+static_assert(!can_call_once<decltype([] { return 1; })>);                    // int
+static_assert(!can_call_once<decltype([](int) { return ctls::ok; })>);        // 인자 필요
+static_assert(!can_call_once<decltype([](int) -> ctls::result<int> { return 1; })>);
 
 // ==================== 초기 상태 ====================
 
-TEST(FnOnce, InitiallyNotRun) {
+TEST(FnOnce, InitiallyNotCalled) {
     const ctls::fn_once once;
-    EXPECT_FALSE(once.is_run());
+    EXPECT_FALSE(once.is_called());
 }
 
-// ==================== call (void) ====================
+// ==================== result<> ====================
 
-TEST(FnOnce, VoidRunsOnce) {
-    ctls::fn_once once;
-    int count = 0;
-    const auto fn = [&count] { ++count; };
-
-    once.call(fn);
-    once.call(fn);
-    once.call(fn);
-
-    EXPECT_EQ(count, 1);
-    EXPECT_TRUE(once.is_run());
-}
-
-TEST(FnOnce, VoidFreeFunction) {
-    ctls::fn_once once;
-    once.call(void_fn);
-    EXPECT_TRUE(once.is_run());
-}
-
-TEST(FnOnce, VoidExceptionAllowsRetry) {
-    // 예외로 끝나면 실행 안 한 것으로 남음 -> is_run false, 다음 호출이 다시 실행
-    ctls::fn_once once;
-    int count = 0;
-
-    EXPECT_THROW(once.call([&count] {
-        ++count;
-        throw std::runtime_error{"boom"};
-    }),
-                 std::runtime_error);
-    EXPECT_FALSE(once.is_run());
-
-    once.call([&count] { ++count; });
-    EXPECT_TRUE(once.is_run());
-    EXPECT_EQ(count, 2);
-}
-
-// ==================== call (result<>) ====================
-
-TEST(FnOnce, ResultRunsOnceAndReturnsOk) {
+TEST(FnOnce, ResultVoidRunsOnce) {
     ctls::fn_once once;
     int count = 0;
     const auto fn = [&count]() -> ctls::result<> {
@@ -135,21 +91,37 @@ TEST(FnOnce, ResultRunsOnceAndReturnsOk) {
         return ctls::ok;
     };
 
-    EXPECT_TRUE(once.call(fn));
-    EXPECT_TRUE(once.call(fn));
+    EXPECT_TRUE(once.call_once(fn));
+    EXPECT_TRUE(once.is_called());
+
+    auto second = once.call_once(fn);
+    ASSERT_FALSE(second);
+    EXPECT_EQ(second.extract_failed().message, already_called);
     EXPECT_EQ(count, 1);
-    EXPECT_TRUE(once.is_run());
 }
 
-TEST(FnOnce, ResultReturnsFailedFromFirstCall) {
+TEST(FnOnce, ResultVoidFreeFunction) {
     ctls::fn_once once;
-    auto r = once.call([] { return ctls::failed(std::string{"init failed"}); });
+    EXPECT_TRUE(once.call_once(ok_fn));
+    EXPECT_TRUE(once.is_called());
+}
+
+TEST(FnOnce, OkOnlyLambda) {
+    // ok 만 돌려주는 람다 -> result<>
+    ctls::fn_once once;
+    EXPECT_TRUE(once.call_once([] { return ctls::ok; }));
+}
+
+TEST(FnOnce, FailedOnlyLambda) {
+    // failed 만 돌려주는 람다 -> result<>
+    ctls::fn_once once;
+    auto r = once.call_once([] { return ctls::failed(std::string{"init failed"}); });
     ASSERT_FALSE(r);
     EXPECT_EQ(r.extract_failed().message, "init failed");
+    EXPECT_TRUE(once.is_called()); // 실패해도 실행 완료
 }
 
-TEST(FnOnce, ResultFailedIsNotRetried) {
-    // failed 여도 실행 완료 -> is_run true, 두 번째는 실행 안 하고 ok
+TEST(FnOnce, ResultVoidFailedIsNotRetried) {
     ctls::fn_once once;
     int count = 0;
     const auto fn = [&count]() -> ctls::result<> {
@@ -157,66 +129,42 @@ TEST(FnOnce, ResultFailedIsNotRetried) {
         return ctls::failed(std::string{"init failed"});
     };
 
-    EXPECT_FALSE(once.call(fn));
-    EXPECT_TRUE(once.is_run());
-    EXPECT_TRUE(once.call(fn));
+    auto first = once.call_once(fn);
+    ASSERT_FALSE(first);
+    EXPECT_EQ(first.extract_failed().message, "init failed");
+
+    auto second = once.call_once(fn);
+    ASSERT_FALSE(second);
+    EXPECT_EQ(second.extract_failed().message, already_called); // fn 의 실패가 아니라 already called
     EXPECT_EQ(count, 1);
 }
 
-TEST(FnOnce, ResultExceptionAllowsRetry) {
+// ==================== result<T> ====================
+
+TEST(FnOnce, ResultIntFirstCallGetsValue) {
     ctls::fn_once once;
-    int count = 0;
-
-    EXPECT_THROW((void)once.call([&count]() -> ctls::result<> {
-        ++count;
-        throw std::runtime_error{"boom"};
-    }),
-                 std::runtime_error);
-    EXPECT_FALSE(once.is_run());
-
-    EXPECT_TRUE(once.call(ok_fn));
-    EXPECT_TRUE(once.is_run());
-    EXPECT_EQ(count, 1);
-}
-
-TEST(FnOnce, ResultMoveOnlyLambda) {
-    ctls::fn_once once;
-    auto p = std::make_unique<int>(7);
-    int seen = 0;
-    auto r = once.call([p = std::move(p), &seen]() -> ctls::result<> {
-        seen = *p;
-        return ctls::ok;
-    });
-    EXPECT_TRUE(r);
-    EXPECT_EQ(seen, 7);
-}
-
-// ==================== call_with_result ====================
-
-TEST(FnOnce, WithResultFirstCallGetsValue) {
-    ctls::fn_once once;
-    auto r = once.call_with_result(int_fn);
+    auto r = once.call_once(int_fn);
     ASSERT_TRUE(r);
     EXPECT_EQ(*r, 42);
-    EXPECT_TRUE(once.is_run());
+    EXPECT_TRUE(once.is_called());
 }
 
-TEST(FnOnce, WithResultSecondCallIsAlreadyCalled) {
+TEST(FnOnce, ResultIntSecondCallIsAlreadyCalled) {
     ctls::fn_once once;
     int count = 0;
     const auto fn = [&count]() -> ctls::result<int> { return ++count; };
 
-    auto first = once.call_with_result(fn);
+    auto first = once.call_once(fn);
     ASSERT_TRUE(first);
     EXPECT_EQ(*first, 1);
 
-    auto second = once.call_with_result(fn);
+    auto second = once.call_once([]() -> ctls::result<int> { return 7; }); // 실행 안 됨
     ASSERT_FALSE(second);
     EXPECT_EQ(second.extract_failed().message, already_called);
     EXPECT_EQ(count, 1);
 }
 
-TEST(FnOnce, WithResultFailedIsNotRetried) {
+TEST(FnOnce, ResultIntFailedIsNotRetried) {
     ctls::fn_once once;
     int count = 0;
     const auto fn = [&count]() -> ctls::result<int> {
@@ -224,70 +172,117 @@ TEST(FnOnce, WithResultFailedIsNotRetried) {
         return ctls::failed(std::string{"init failed"});
     };
 
-    auto first = once.call_with_result(fn);
+    auto first = once.call_once(fn);
     ASSERT_FALSE(first);
     EXPECT_EQ(first.extract_failed().message, "init failed");
-    EXPECT_TRUE(once.is_run());
+    EXPECT_TRUE(once.is_called());
 
-    auto second = once.call_with_result(fn);
+    auto second = once.call_once(fn);
     ASSERT_FALSE(second);
     EXPECT_EQ(second.extract_failed().message, already_called);
     EXPECT_EQ(count, 1);
 }
 
-TEST(FnOnce, WithResultExceptionAllowsRetry) {
+TEST(FnOnce, ResultString) {
+    ctls::fn_once once;
+    auto r = once.call_once([]() -> ctls::result<std::string> { return std::string{"hello"}; });
+    ASSERT_TRUE(r);
+    EXPECT_EQ(*r, "hello");
+}
+
+// ==================== 예외 ====================
+
+TEST(FnOnce, ResultVoidExceptionAllowsRetry) {
+    // 예외로 끝나면 flag 가 설정되지 않음 -> is_called false, 다음 호출이 다시 실행
     ctls::fn_once once;
     int count = 0;
 
-    EXPECT_THROW((void)once.call_with_result([&count]() -> ctls::result<int> {
+    EXPECT_THROW((void)once.call_once([&count]() -> ctls::result<> {
         ++count;
         throw std::runtime_error{"boom"};
     }),
                  std::runtime_error);
-    EXPECT_FALSE(once.is_run());
+    EXPECT_FALSE(once.is_called());
 
-    auto r = once.call_with_result([&count]() -> ctls::result<int> { return ++count; });
-    ASSERT_TRUE(r);
-    EXPECT_EQ(*r, 2);
-    EXPECT_TRUE(once.is_run());
+    EXPECT_TRUE(once.call_once([&count]() -> ctls::result<> {
+        ++count;
+        return ctls::ok;
+    }));
+    EXPECT_TRUE(once.is_called());
+    EXPECT_EQ(count, 2);
 }
 
-TEST(FnOnce, WithResultMoveOnlyValueAndLambda) {
+TEST(FnOnce, ResultIntExceptionAllowsRetry) {
+    ctls::fn_once once;
+    int count = 0;
+
+    EXPECT_THROW((void)once.call_once([&count]() -> ctls::result<int> {
+        ++count;
+        throw std::runtime_error{"boom"};
+    }),
+                 std::runtime_error);
+    EXPECT_FALSE(once.is_called());
+
+    auto r = once.call_once([&count]() -> ctls::result<int> { return ++count; });
+    ASSERT_TRUE(r);
+    EXPECT_EQ(*r, 2);
+    EXPECT_TRUE(once.is_called());
+}
+
+// ==================== 함수 객체 ====================
+
+TEST(FnOnce, MoveOnlyLambda) {
     ctls::fn_once once;
     auto p = std::make_unique<int>(7);
-    auto r = once.call_with_result(
+    int seen = 0;
+    auto r = once.call_once([p = std::move(p), &seen]() -> ctls::result<> {
+        seen = *p;
+        return ctls::ok;
+    });
+    EXPECT_TRUE(r);
+    EXPECT_EQ(seen, 7);
+}
+
+TEST(FnOnce, MoveOnlyValueAndLambda) {
+    ctls::fn_once once;
+    auto p = std::make_unique<int>(9);
+    auto r = once.call_once(
         [p = std::move(p)]() mutable -> ctls::result<std::unique_ptr<int>> { return std::move(p); });
     ASSERT_TRUE(r);
     ASSERT_NE(*r, nullptr);
-    EXPECT_EQ(**r, 7);
+    EXPECT_EQ(**r, 9);
 }
 
-// ==================== 함수끼리 flag 공유 ====================
-
-TEST(FnOnce, VoidThenResultSkipped) {
+TEST(FnOnce, MutableLvalueLambda) {
+    // lvalue 로 넘기면 복사하지 않고 원본을 실행 -> 원본 상태가 바뀜
     ctls::fn_once once;
-    bool second_ran = false;
-    once.call(void_fn);
-    EXPECT_TRUE(once.call([&second_ran] {
-        second_ran = true;
-        return ctls::failed(std::string{"should not run"});
-    }));
-    EXPECT_FALSE(second_ran);
+    auto fn = [n = 0]() mutable -> ctls::result<int> { return ++n; };
+    auto r = once.call_once(fn);
+    ASSERT_TRUE(r);
+    EXPECT_EQ(*r, 1);
+    EXPECT_EQ(*fn(), 2); // 원본의 n 이 1 이 되어 있음
 }
 
-TEST(FnOnce, ResultThenWithResultIsAlreadyCalled) {
+// ==================== 타입이 달라도 flag 공유 ====================
+
+TEST(FnOnce, ResultVoidThenResultInt) {
     ctls::fn_once once;
-    EXPECT_TRUE(once.call(ok_fn));
-    auto r = once.call_with_result(int_fn);
+    EXPECT_TRUE(once.call_once(ok_fn));
+    auto r = once.call_once(int_fn);
     ASSERT_FALSE(r);
     EXPECT_EQ(r.extract_failed().message, already_called);
 }
 
-TEST(FnOnce, WithResultThenVoidSkipped) {
+TEST(FnOnce, ResultIntThenResultVoid) {
     ctls::fn_once once;
     bool second_ran = false;
-    ASSERT_TRUE(once.call_with_result(int_fn));
-    once.call([&second_ran] { second_ran = true; });
+    ASSERT_TRUE(once.call_once(int_fn));
+    auto r = once.call_once([&second_ran]() -> ctls::result<> {
+        second_ran = true;
+        return ctls::ok;
+    });
+    ASSERT_FALSE(r);
+    EXPECT_EQ(r.extract_failed().message, already_called);
     EXPECT_FALSE(second_ran);
 }
 
@@ -295,67 +290,56 @@ TEST(FnOnce, SeparateInstancesRunSeparately) {
     ctls::fn_once a;
     ctls::fn_once b;
     int count = 0;
-    const auto fn = [&count] { ++count; };
-    a.call(fn);
-    b.call(fn);
+    const auto fn = [&count]() -> ctls::result<> {
+        ++count;
+        return ctls::ok;
+    };
+    EXPECT_TRUE(a.call_once(fn));
+    EXPECT_TRUE(b.call_once(fn));
     EXPECT_EQ(count, 2);
-    EXPECT_TRUE(a.is_run());
-    EXPECT_TRUE(b.is_run());
+    EXPECT_TRUE(a.is_called());
+    EXPECT_TRUE(b.is_called());
 }
 
 // ==================== 동시성 ====================
 
-TEST(FnOnce, ConcurrentVoidRunsOnce) {
+TEST(FnOnce, ConcurrentResultVoidOnlyRunnerGetsOk) {
+    // 실행한 스레드 하나만 ok, 나머지는 already called
     constexpr int threads = 8;
 
     ctls::fn_once once;
     std::atomic<int> count{0};
-    std::atomic<int> run_seen{0};
+    std::atomic<int> oks{0};
+    std::atomic<int> already{0};
+    std::atomic<int> called_seen{0};
     {
         std::vector<std::jthread> workers;
         for (int t = 0; t < threads; ++t) {
             workers.emplace_back([&] {
-                once.call([&count] {
+                auto r = once.call_once([&count]() -> ctls::result<> {
                     std::this_thread::sleep_for(std::chrono::milliseconds{20});
                     ++count;
+                    return ctls::ok;
                 });
-                // call 이 돌아오면 누가 실행했든 is_run 은 true
-                if (once.is_run()) {
-                    ++run_seen;
+                if (r) {
+                    ++oks;
+                } else if (r.extract_failed().message == already_called) {
+                    ++already;
+                }
+                // call_once 가 돌아오면 누가 실행했든 is_called 는 true
+                if (once.is_called()) {
+                    ++called_seen;
                 }
             });
         }
     }
     EXPECT_EQ(count.load(), 1);
-    EXPECT_EQ(run_seen.load(), threads);
+    EXPECT_EQ(oks.load(), 1);
+    EXPECT_EQ(already.load(), threads - 1);
+    EXPECT_EQ(called_seen.load(), threads);
 }
 
-TEST(FnOnce, ConcurrentResultFailedOnlyRunnerGetsIt) {
-    constexpr int threads = 8;
-
-    ctls::fn_once once;
-    std::atomic<int> count{0};
-    std::atomic<int> fails{0};
-    {
-        std::vector<std::jthread> workers;
-        for (int t = 0; t < threads; ++t) {
-            workers.emplace_back([&] {
-                auto r = once.call([&count]() -> ctls::result<> {
-                    std::this_thread::sleep_for(std::chrono::milliseconds{20});
-                    ++count;
-                    return ctls::failed(std::string{"init failed"});
-                });
-                if (!r) {
-                    ++fails;
-                }
-            });
-        }
-    }
-    EXPECT_EQ(count.load(), 1);
-    EXPECT_EQ(fails.load(), 1);
-}
-
-TEST(FnOnce, ConcurrentWithResultOnlyRunnerGetsValue) {
+TEST(FnOnce, ConcurrentResultIntOnlyRunnerGetsValue) {
     constexpr int threads = 8;
 
     ctls::fn_once once;
@@ -366,7 +350,7 @@ TEST(FnOnce, ConcurrentWithResultOnlyRunnerGetsValue) {
         std::vector<std::jthread> workers;
         for (int t = 0; t < threads; ++t) {
             workers.emplace_back([&] {
-                auto r = once.call_with_result([&count]() -> ctls::result<int> {
+                auto r = once.call_once([&count]() -> ctls::result<int> {
                     std::this_thread::sleep_for(std::chrono::milliseconds{20});
                     ++count;
                     return 42;
@@ -386,20 +370,54 @@ TEST(FnOnce, ConcurrentWithResultOnlyRunnerGetsValue) {
     EXPECT_EQ(already.load(), threads - 1);
 }
 
-TEST(FnOnce, ConcurrentWaitersSeeSideEffect) {
-    // call 이 끝나고 돌아온 스레드는 모두 fn 의 쓰기를 볼 수 있어야 함
+TEST(FnOnce, ConcurrentFailedOnlyRunnerGetsIt) {
+    // fn 의 실패는 실행한 스레드 하나만, 나머지는 already called
     constexpr int threads = 8;
 
     ctls::fn_once once;
-    int value = 0; // atomic 아님: call_once 의 동기화로 보호
+    std::atomic<int> count{0};
+    std::atomic<int> init_failed{0};
+    std::atomic<int> already{0};
+    {
+        std::vector<std::jthread> workers;
+        for (int t = 0; t < threads; ++t) {
+            workers.emplace_back([&] {
+                auto r = once.call_once([&count]() -> ctls::result<> {
+                    std::this_thread::sleep_for(std::chrono::milliseconds{20});
+                    ++count;
+                    return ctls::failed(std::string{"init failed"});
+                });
+                if (!r) {
+                    const auto msg = r.extract_failed().message;
+                    if (msg == "init failed") {
+                        ++init_failed;
+                    } else if (msg == already_called) {
+                        ++already;
+                    }
+                }
+            });
+        }
+    }
+    EXPECT_EQ(count.load(), 1);
+    EXPECT_EQ(init_failed.load(), 1);
+    EXPECT_EQ(already.load(), threads - 1);
+}
+
+TEST(FnOnce, ConcurrentWaitersSeeSideEffect) {
+    // call_once 가 끝나고 돌아온 스레드는 모두 fn 의 쓰기를 볼 수 있어야 함
+    constexpr int threads = 8;
+
+    ctls::fn_once once;
+    int value = 0; // atomic 아님: std::call_once 의 동기화로 보호
     std::atomic<int> seen{0};
     {
         std::vector<std::jthread> workers;
         for (int t = 0; t < threads; ++t) {
             workers.emplace_back([&] {
-                once.call([&value] {
+                (void)once.call_once([&value]() -> ctls::result<> {
                     std::this_thread::sleep_for(std::chrono::milliseconds{20});
                     value = 42;
+                    return ctls::ok;
                 });
                 if (value == 42) {
                     ++seen;
