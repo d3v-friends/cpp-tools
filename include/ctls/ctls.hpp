@@ -1,6 +1,7 @@
 // 자동 생성 파일 (generate_header)
 #pragma once
 
+#include "ctls/bit/bitmask.hpp"
 #include "ctls/cast/cast.hpp"
 #include "ctls/cast/enum.hpp"
 #include "ctls/concurrency/call_once.hpp"
