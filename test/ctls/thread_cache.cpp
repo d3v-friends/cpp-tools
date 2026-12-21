@@ -7,13 +7,8 @@
 // - fn 안에서 get() 은 가능 (set_param 은 데드락이라 테스트하지 않음)
 // - 갱신 스레드에서 fn 이 예외를 던지면 그 스레드가 끝나고 갱신이 멈춤
 // - set_param 에서 fn 이 예외를 던지면 호출한 쪽으로 나가고 값은 그대로
-#include <gtest/gtest.h>
-
-#include <ctls/thread/thread_cache.hpp>
-#include <ctls/thread/thread_manager.hpp>
-
-#include <atomic>      // std::atomic
-#include <chrono>      // std::chrono::steady_clock, std::chrono::milliseconds, std::chrono::hours
+#include <atomic> // std::atomic
+#include <chrono> // std::chrono::steady_clock, std::chrono::milliseconds, std::chrono::hours
 #include <cstddef>     // std::size_t
 #include <functional>  // std::function
 #include <optional>    // std::optional, std::nullopt
@@ -23,6 +18,10 @@
 #include <type_traits> // std::is_*_v, std::is_same_v
 #include <utility>     // std::declval
 #include <vector>      // std::vector
+
+#include <ctls/thread/thread_cache.hpp>
+#include <ctls/thread/thread_manager.hpp>
+#include <gtest/gtest.h>
 
 namespace {
     using namespace std::chrono_literals;

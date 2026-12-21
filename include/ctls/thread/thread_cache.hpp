@@ -16,6 +16,8 @@ namespace ctls {
     // updater 안에서 thread_cache 의 기능 사용하지 말것. mutex 경합
     template <class RES, class PARAM> class thread_cache {
         using updater = std::function<std::optional<RES>(std::optional<PARAM>)>;
+
+    protected:
         mutable std::mutex _mutex;
         std::mutex _fn_mutex;
         thread_manager& _thread_manager;
@@ -38,7 +40,7 @@ namespace ctls {
               _thread_id(
                   _thread_manager.run([this](const std::stop_token& t) { update(t); })) {}
 
-        ~thread_cache() {
+        virtual ~thread_cache() {
             if (_thread_id != 0) {
                 _thread_manager.stop(_thread_id);
             }
@@ -82,8 +84,6 @@ namespace ctls {
         }
 
     private:
-
-
         void update(const std::stop_token& token) {
             while (wait_thread(token, _wait)) {
                 refresh();
