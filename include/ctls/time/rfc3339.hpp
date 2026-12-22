@@ -6,6 +6,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "ctls/error/result.hpp"
 
@@ -40,6 +41,24 @@ namespace ctls {
         rfc3339& operator=(const rfc3339&) = default;
         rfc3339(rfc3339&&) = default;
         rfc3339& operator=(rfc3339&&) = default;
+
+        bool operator==(const rfc3339& other) const {
+            return _is_valid == other._is_valid && _string == other._string;
+        }
+
+        static std::optional<rfc3339> from(const std::optional<std::string>& str) {
+            if (!str) {
+                return std::nullopt;
+            }
+
+            auto res = rfc3339{*str};
+
+            if (!res._is_valid) {
+                return std::nullopt;
+            }
+
+            return res;
+        }
 
         static rfc3339 max() {
             static rfc3339 v{"9999-12-31T23:59:59.999Z"};
@@ -192,11 +211,11 @@ namespace ctls {
                 return true;
             };
             int Y{}, M{}, D{}, h{}, m{}, sec{};
-            const bool ok = num(4, Y) && expect('-', '-') && num(2, M) &&
-                            expect('-', '-') && num(2, D) && expect('T', 't') &&
-                            num(2, h) && expect(':', ':') && num(2, m) &&
-                            expect(':', ':') && num(2, sec);
-            if (!ok) {
+            const bool is_ok = num(4, Y) && expect('-', '-') && num(2, M) &&
+                               expect('-', '-') && num(2, D) && expect('T', 't') &&
+                               num(2, h) && expect(':', ':') && num(2, m) &&
+                               expect(':', ':') && num(2, sec);
+            if (!is_ok) {
                 return std::nullopt;
             }
 
