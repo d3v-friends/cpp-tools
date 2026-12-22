@@ -60,6 +60,36 @@ namespace ctls {
             return res;
         }
 
+        // Local 타임
+        static std::string to_local_string(const std::optional<std::string>& str) {
+            const auto res = from(str);
+            if (!res) [[unlikely]] {
+                return "";
+            }
+
+            const auto loc = res->local_string();
+            if (!loc) {
+                return "";
+            }
+
+            return *loc;
+        }
+
+        // UTC 타임
+        static std::string to_string(const std::optional<std::string>& str) {
+            const auto res = from(str);
+            if (!res) [[unlikely]] {
+                return "";
+            }
+
+            const auto loc = res->string();
+            if (!loc) {
+                return "";
+            }
+
+            return *loc;
+        }
+
         static rfc3339 max() {
             static rfc3339 v{"9999-12-31T23:59:59.999Z"};
             return v;

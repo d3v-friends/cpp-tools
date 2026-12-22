@@ -1,4 +1,4 @@
-// [2026-12-22] ctls::rfc3339::operator== / from() 테스트
+// [2026-12-22] ctls::rfc3339::operator== / from() / to_string(str) / to_local_string(str) 테스트
 // - operator== : 정규화된 문자열(_string, ms 단위)끼리 비교. != 는 C++20 이 자동으로 만들어 줌
 //   - "Z"/"z", "T"/"t", ".5"/".500", 소수 4자리 이상 버림 -> 같은 시각이면 같음
 //   - time_point 는 ms 아래(us, ns)를 버리고 비교
@@ -6,8 +6,13 @@
 // - from(optional<string>) -> optional<rfc3339>
 //   - nullopt 이거나 잘못된 문자열이면 nullopt, 맞으면 정규화된 rfc3339
 //   - 값이 있으면 항상 유효한 객체 (from_string(optional<string>) 과 같은 결과)
+// - static to_string(optional<string>) : UTC 정규화 문자열 ("...T..:..:..mmmZ"), 실패하면 ""
+// - static to_local_string(optional<string>) : 로컬 시각 "YYYY-MM-DDTHH:MM:SS" (ms 와 오프셋 표시 없음), 실패하면 ""
+//   - 로컬 시간대에 따라 결과가 달라서 TZ 환경변수를 고정하고 확인
 #include <chrono>      // std::chrono::system_clock, std::chrono::sys_days, std::chrono::milliseconds
 #include <concepts>    // std::equality_comparable, std::same_as
+#include <cstdlib>     // std::getenv, setenv/unsetenv(POSIX), _putenv_s(MSVC)
+#include <ctime>       // tzset(POSIX), _tzset(MSVC)
 #include <optional>    // std::optional, std::nullopt
 #include <string>      // std::string
 #include <string_view> // std::string_view
@@ -37,6 +42,48 @@ namespace {
     system_clock::time_point base_tp() {
         return sys_days{2026y / December / 22} + 10h + 20min + 30s;
     }
+
+    // static to_string / to_local_string 에 넘길 수 있는지 (반환은 std::string)
+    template <class A>
+    concept can_to_string = requires(A&& a) {
+        { ctls::rfc3339::to_string(std::forward<A>(a)) } -> std::same_as<std::string>;
+    };
+    template <class A>
+    concept can_to_local_string = requires(A&& a) {
+        { ctls::rfc3339::to_local_string(std::forward<A>(a)) } -> std::same_as<std::string>;
+    };
+
+    // TZ 를 잠깐 바꾸고 소멸할 때 되돌림
+    // - "KST-9" : POSIX/MSVC 둘 다 읽는 형식. UTC+9, 서머타임 없음
+    class tz_guard {
+    public:
+        explicit tz_guard(const char* tz) {
+            if (const char* old = std::getenv("TZ")) {
+                _old = old;
+            }
+            set(tz);
+        }
+        ~tz_guard() { set(_old ? _old->c_str() : nullptr); }
+        tz_guard(const tz_guard&) = delete;
+        tz_guard& operator=(const tz_guard&) = delete;
+
+    private:
+        std::optional<std::string> _old;
+
+        static void set(const char* tz) {
+#if defined(_WIN32)
+            _putenv_s("TZ", tz ? tz : "");
+            _tzset();
+#else
+            if (tz) {
+                setenv("TZ", tz, 1);
+            } else {
+                unsetenv("TZ");
+            }
+            tzset();
+#endif
+        }
+    };
 } // namespace
 
 // ==================== 컴파일 단계 확인 ====================
@@ -57,6 +104,22 @@ static_assert(!can_eq_with<std::string>);
 static_assert(!can_eq_with<const char*>);
 static_assert(!can_eq_with<std::string_view>);
 static_assert(!std::is_convertible_v<std::string, ctls::rfc3339>);
+
+// static to_string / to_local_string : nullopt, optional lvalue/rvalue, string, const char* 모두 받음
+static_assert(can_to_string<std::nullopt_t>);
+static_assert(can_to_string<const std::optional<std::string>&>);
+static_assert(can_to_string<std::optional<std::string>>);
+static_assert(can_to_string<std::string&>);
+static_assert(can_to_string<const char*>);
+static_assert(!can_to_string<const ctls::rfc3339&>); // rfc3339 객체는 멤버 to_string() 을 써야 함
+
+static_assert(can_to_local_string<std::nullopt_t>);
+static_assert(can_to_local_string<const std::optional<std::string>&>);
+static_assert(can_to_local_string<std::string&>);
+static_assert(can_to_local_string<const char*>);
+
+// 같은 이름의 멤버 to_string() 은 그대로 const 객체에서 호출 가능
+static_assert(std::is_same_v<decltype(std::declval<const ctls::rfc3339&>().to_string()), std::string>);
 
 // ==================== operator== ====================
 
@@ -275,4 +338,124 @@ TEST(Rfc3339From, RoundTrip) {
     // 무효 객체 : string() 이 nullopt -> from() 도 nullopt
     const ctls::rfc3339 bad{"bad"};
     EXPECT_FALSE(ctls::rfc3339::from(bad.string()).has_value());
+}
+
+// ==================== static to_string() ====================
+
+TEST(Rfc3339ToString, Normalized) {
+    // 정규화된 UTC 문자열 (ms 3자리, 대문자 T/Z)
+    EXPECT_EQ(ctls::rfc3339::to_string(std::string{"2026-12-22T10:20:30Z"}), "2026-12-22T10:20:30.000Z");
+    EXPECT_EQ(ctls::rfc3339::to_string(std::string{"2026-12-22T10:20:30.5Z"}), "2026-12-22T10:20:30.500Z");
+    EXPECT_EQ(ctls::rfc3339::to_string(std::string{"2026-12-22t10:20:30.123456z"}), "2026-12-22T10:20:30.123Z");
+    EXPECT_EQ(ctls::rfc3339::to_string(std::string{max_str}), max_str);
+}
+
+TEST(Rfc3339ToString, ArgumentKinds) {
+    const std::string s = "2026-12-22T10:20:30.1Z";
+    const std::optional<std::string> o = s;
+    constexpr const char* expected = "2026-12-22T10:20:30.100Z";
+
+    EXPECT_EQ(ctls::rfc3339::to_string(s), expected);
+    EXPECT_EQ(ctls::rfc3339::to_string(o), expected);
+    EXPECT_EQ(ctls::rfc3339::to_string("2026-12-22T10:20:30.1Z"), expected);
+    EXPECT_EQ(s, "2026-12-22T10:20:30.1Z"); // 원본은 그대로
+}
+
+TEST(Rfc3339ToString, NulloptGivesEmpty) {
+    EXPECT_EQ(ctls::rfc3339::to_string(std::nullopt), "");
+    const std::optional<std::string> none;
+    EXPECT_EQ(ctls::rfc3339::to_string(none), "");
+}
+
+TEST(Rfc3339ToString, InvalidGivesEmpty) {
+    for (const char* bad : {"", "abc", "2026-12-22", "2026-12-22T10:20:30", "2026-12-22T10:20:30+09:00",
+                            "2026-02-30T00:00:00Z", "2026-12-22T24:00:00Z", "2026-12-22T10:20:30.Z"}) {
+        SCOPED_TRACE(bad);
+        EXPECT_EQ(ctls::rfc3339::to_string(std::string{bad}), "");
+    }
+}
+
+TEST(Rfc3339ToString, SameAsFromThenMember) {
+    // static to_string(str) == from(str)->to_string(), 실패하면 ""
+    for (const std::optional<std::string>& s :
+         {std::optional<std::string>{}, std::optional<std::string>{"bad"},
+          std::optional<std::string>{"2026-12-22T10:20:30.123Z"}, std::optional<std::string>{max_str}}) {
+        const auto r = ctls::rfc3339::from(s);
+        EXPECT_EQ(ctls::rfc3339::to_string(s), r ? r->to_string() : std::string{});
+    }
+}
+
+TEST(Rfc3339ToString, MemberStillWorks) {
+    // static 과 멤버가 같은 이름이어도 멤버 호출은 그대로
+    const ctls::rfc3339 r{"2026-12-22T10:20:30.5Z"};
+    EXPECT_EQ(r.to_string(), "2026-12-22T10:20:30.500Z");
+    EXPECT_EQ(ctls::rfc3339{"bad"}.to_string(), "");
+}
+
+TEST(Rfc3339ToString, Idempotent) {
+    // 결과를 다시 넣어도 같음
+    const auto once = ctls::rfc3339::to_string(std::string{"2026-12-22t10:20:30.5z"});
+    EXPECT_EQ(ctls::rfc3339::to_string(once), once);
+
+    const ctls::rfc3339 now{};
+    EXPECT_EQ(ctls::rfc3339::to_string(now.string()), now.to_string());
+}
+
+// ==================== static to_local_string() ====================
+
+TEST(Rfc3339ToLocalString, Kst) {
+    const tz_guard tz{"KST-9"};
+    // UTC 10:20:30.123 -> KST 19:20:30 (ms 버림, 오프셋 표시 없음)
+    EXPECT_EQ(ctls::rfc3339::to_local_string(std::string{"2026-12-22T10:20:30.123Z"}), "2026-12-22T19:20:30");
+    // 날짜가 넘어감
+    EXPECT_EQ(ctls::rfc3339::to_local_string(std::string{"2026-12-22T20:00:00Z"}), "2026-12-23T05:00:00");
+    EXPECT_EQ(ctls::rfc3339::to_local_string(std::string{"2026-12-31T15:00:00.999Z"}), "2027-01-01T00:00:00");
+}
+
+TEST(Rfc3339ToLocalString, Utc) {
+    const tz_guard tz{"UTC0"};
+    EXPECT_EQ(ctls::rfc3339::to_local_string(std::string{"2026-12-22T10:20:30.999Z"}), "2026-12-22T10:20:30");
+    EXPECT_EQ(ctls::rfc3339::to_local_string(std::string{"2026-12-22t10:20:30z"}), "2026-12-22T10:20:30");
+}
+
+TEST(Rfc3339ToLocalString, ArgumentKinds) {
+    const tz_guard tz{"KST-9"};
+    const std::string s = "2026-12-22T10:20:30Z";
+    const std::optional<std::string> o = s;
+    constexpr const char* expected = "2026-12-22T19:20:30";
+
+    EXPECT_EQ(ctls::rfc3339::to_local_string(s), expected);
+    EXPECT_EQ(ctls::rfc3339::to_local_string(o), expected);
+    EXPECT_EQ(ctls::rfc3339::to_local_string("2026-12-22T10:20:30Z"), expected);
+}
+
+TEST(Rfc3339ToLocalString, NulloptAndInvalidGiveEmpty) {
+    EXPECT_EQ(ctls::rfc3339::to_local_string(std::nullopt), "");
+    for (const char* bad : {"", "abc", "2026-12-22T10:20:30", "2026-12-22T10:20:30+09:00", "2026-02-30T00:00:00Z"}) {
+        SCOPED_TRACE(bad);
+        EXPECT_EQ(ctls::rfc3339::to_local_string(std::string{bad}), "");
+    }
+}
+
+TEST(Rfc3339ToLocalString, SameAsMemberLocalString) {
+    // static to_local_string(str) == from(str)->local_string() (지금 로컬 시간대 기준)
+    for (const char* s : {"2026-12-22T10:20:30.123Z", "2026-06-15T00:00:00Z", "2026-12-31T23:59:59.999Z"}) {
+        SCOPED_TRACE(s);
+        const auto r = ctls::rfc3339::from(std::string{s});
+        ASSERT_TRUE(r.has_value());
+        const auto loc = r->local_string();
+        ASSERT_TRUE(loc.has_value());
+        EXPECT_EQ(ctls::rfc3339::to_local_string(std::string{s}), *loc);
+    }
+}
+
+TEST(Rfc3339ToLocalString, NoFractionNoSuffix) {
+    // 로컬 문자열은 초 단위, Z 나 +09:00 같은 표시가 없음 -> 다시 파싱하면 실패
+    const tz_guard tz{"KST-9"};
+    const auto loc = ctls::rfc3339::to_local_string(std::string{"2026-12-22T10:20:30.5Z"});
+    ASSERT_EQ(loc.size(), 19U); // "YYYY-MM-DDTHH:MM:SS"
+    EXPECT_EQ(loc.find('.'), std::string::npos);
+    EXPECT_EQ(loc.find('Z'), std::string::npos);
+    EXPECT_FALSE(ctls::rfc3339::from(loc).has_value());
+    EXPECT_EQ(ctls::rfc3339::to_string(loc), "");
 }
